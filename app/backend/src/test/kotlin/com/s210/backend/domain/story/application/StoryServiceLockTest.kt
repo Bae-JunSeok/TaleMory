@@ -17,6 +17,7 @@ import com.s210.backend.domain.story.infrastructure.repository.StoryBoardReposit
 import com.s210.backend.domain.story.infrastructure.repository.StoryRepository
 import com.s210.backend.domain.story.infrastructure.repository.StoryboardPageRepository
 import com.s210.backend.domain.story.model.Difficulty
+import com.s210.backend.domain.voice.infrastructure.repository.VoiceProfileRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -58,6 +59,7 @@ class StoryServiceLockTest {
     private val applicationEventPublisher: ApplicationEventPublisher = mock(ApplicationEventPublisher::class.java)
     private val objectMapper: ObjectMapper = mock(ObjectMapper::class.java)
     private val jobRepository: StoryGenerationJobRepository = mock(StoryGenerationJobRepository::class.java)
+    private val voiceProfileRepository: VoiceProfileRepository = mock(VoiceProfileRepository::class.java)
 
     private val service = StoryService(
         storyRepository = storyRepository,
@@ -71,6 +73,7 @@ class StoryServiceLockTest {
         applicationEventPublisher = applicationEventPublisher,
         objectMapper = objectMapper,
         jobRepository = jobRepository,
+        voiceProfileRepository = voiceProfileRepository,
     )
 
     private val userId = 1L
