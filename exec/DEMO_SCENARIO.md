@@ -111,7 +111,7 @@
 
 ### STEP 16) 책 모드 뷰어 (StoryBookViewer)
 ![STEP 16 - 책 모드 뷰어](img/16_book_viewer.jpg)
-![STEP 16 - 책 모드 뷰어 (추가)](img/16_book_viewer2.png)
+![STEP 16 - 책 모드 뷰어 (추가)](img/16_book_viewer.png)
 - 위치: `/viewer/:storyId?mode=book` (popup window)
 - 조작
   - 좌/우 화살표로 페이지 넘기기
