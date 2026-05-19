@@ -31,13 +31,10 @@ export interface PendingPhoto {
  *  - Phase 3 성공 시 `pending` 에서 제거, blob URL revoke
  *  - 실패 시 `pending` 항목의 status 를 'error' 로 남김 (사용자가 재시도 or 제거)
  *
- * `uploadMany` 는 EXIF DateTimeOriginal 을 병렬 추출 → 촬영 시각 오름차순으로 정렬한 후
- * 그 순서대로 업로드를 시작한다. 업로드 자체는 Promise.all 병렬이지만 BE 의 displayOrder
- * 가 INSERT 시점 createdAt 으로 매겨지는 한 (실측상) 시작 순서가 곧 displayOrder 가 된다.
+ * `uploadMany` 는 EXIF DateTimeOriginal 을 병렬 추출 → 촬영 시각 오름차순으로 정렬한다.
+ * EXIF 시각이 없는 사진끼리는 파일명 자연 정렬로 fallback 한다.
  *
- * 정확한 인서트 순서가 중요해지면 future: uploadMany 를 직렬화 (순차 await) 또는
- * BE 가 takenAt 기준 정렬을 응답에서 적용. 현재는 FE 가 정렬한 순서로 시작 → BE 가
- * 받아오는 순서대로 displayOrder 가 매겨진다.
+ * 정렬된 순서대로 순차 업로드해서 BE 의 displayOrder 가 업로드 완료 순서에 흔들리지 않게 한다.
  */
 export function usePhotoUpload(
   storyId: StoryId | null,
@@ -100,10 +97,10 @@ export function usePhotoUpload(
   )
 
   /**
-   * 여러 파일을 EXIF 촬영 시각 오름차순으로 정렬 후 병렬 업로드.
+   * 여러 파일을 EXIF 촬영 시각 오름차순으로 정렬 후 순차 업로드.
    *
    * EXIF DateTimeOriginal 이 없는 파일은 정렬 시 뒤로 밀린다 (NULL 후행).
-   * 같은 시각이거나 둘 다 EXIF 가 없으면 원본 입력 순서를 보존 (Array#sort stable).
+   * 둘 다 EXIF 가 없으면 파일명으로 자연 정렬하고, 파일명도 같으면 원본 입력 순서를 보존한다.
    */
   const uploadMany = useCallback(
     async (files: File[] | FileList) => {
@@ -117,7 +114,7 @@ export function usePhotoUpload(
         }),
       )
 
-      // 촬영 시각 오름차순. 없으면 뒤로. 같으면 원본 인덱스 보존.
+      // 촬영 시각 오름차순. 없으면 뒤로. EXIF 없는 사진끼리는 파일명 자연 정렬.
       enriched.sort((a, b) => {
         if (a.takenAt && b.takenAt) {
           const cmp = a.takenAt.getTime() - b.takenAt.getTime()
@@ -125,12 +122,13 @@ export function usePhotoUpload(
         }
         if (a.takenAt) return -1
         if (b.takenAt) return 1
-        return a.originalIndex - b.originalIndex
+        const fileNameCmp = compareFileNames(a.file.name, b.file.name)
+        return fileNameCmp !== 0 ? fileNameCmp : a.originalIndex - b.originalIndex
       })
 
-      await Promise.all(
-        enriched.map(({ file, takenAt }) => uploadOne(file, toLocalDateTimeIso(takenAt))),
-      )
+      for (const { file, takenAt } of enriched) {
+        await uploadOne(file, toLocalDateTimeIso(takenAt))
+      }
     },
     [uploadOne],
   )
@@ -145,6 +143,15 @@ export function usePhotoUpload(
   }, [])
 
   return { pending, uploadMany, dismissPending }
+}
+
+const fileNameCollator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+})
+
+function compareFileNames(a: string, b: string): number {
+  return fileNameCollator.compare(a, b)
 }
 
 /**
