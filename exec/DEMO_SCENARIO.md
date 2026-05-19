@@ -110,7 +110,8 @@
 - 조작: 표지 + 동화 메타 + "동화책으로 보기" / "웹툰으로 보기" 선택
 
 ### STEP 16) 책 모드 뷰어 (StoryBookViewer)
-- 화면: `img/16_book_viewer.png` _(이미지 추후 추가)_
+![STEP 16 - 책 모드 뷰어](img/16_book_viewer.jpg)
+![STEP 16 - 책 모드 뷰어 (추가)](img/16_book_viewer2.png)
 - 위치: `/viewer/:storyId?mode=book` (popup window)
 - 조작
   - 좌/우 화살표로 페이지 넘기기
@@ -126,23 +127,18 @@
   - 말풍선이 캐릭터 anchor 좌표 기준으로 배치 (Gemini Vision 추출 결과)
   - 페이지별 [재생] 버튼으로 sentence 순차 음성 + 활성 sentence 강조
 
-### STEP 18) 공유 링크
-- 화면: `img/18_share.png` _(이미지 추후 추가)_
-- 위치: `/shared/:shareToken`
-- 조작: 공유 토큰만 있으면 비로그인 사용자도 동화 감상 가능
-
-### STEP 19) 마이페이지
-![STEP 19 - 마이페이지](img/19_mypage.png)
-![STEP 19 - 마이페이지 (추가)](img/19_mypage1.png)
+### STEP 18) 마이페이지
+![STEP 18 - 마이페이지](img/19_mypage.png)
+![STEP 18 - 마이페이지 (추가)](img/19_mypage1.png)
 - 위치: `/mypage`
 - 조작
   - 본인 프로필 확인
   - 가족 멤버 관리
   - voice profile 관리
 
-### STEP 20) 보이스 클론 추가
-![STEP 20 - 보이스 클론 추가](img/20_voice_clone_add.png)
-![STEP 20 - 보이스 클론 추가 (추가)](img/20_voice_clone_add1.png)
+### STEP 19) 보이스 클론 추가
+![STEP 19 - 보이스 클론 추가](img/20_voice_clone_add.png)
+![STEP 19 - 보이스 클론 추가 (추가)](img/20_voice_clone_add1.png)
 - 위치: `/mypage/voice-clone/add`
 - 조작: reference 녹음 → 업로드 → preview TTS 로 결과 확인 → 저장
 
