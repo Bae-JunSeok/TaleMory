@@ -18,12 +18,23 @@ from qwen_tts import Qwen3TTSModel
 
 MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
 
+# 안정화 핵심 설정
 CHUNK_SIZE = 8
-MAX_NEW_TOKENS = 800
 
+# 일반 생성은 400 정도
+MAX_NEW_TOKENS = 400
+
+# retry는 더 짧게
+RETRY_MAX_NEW_TOKENS = 256
+
+# reference audio 권장 범위
+MIN_REF_DURATION_MS = 3000
+MAX_REF_DURATION_MS = 15000
+
+# 결과 음성 최대 길이
 MAX_AUDIO_DURATION_MS = 15000
+
 MAX_ITEM_RETRIES = 1
-RETRY_MAX_NEW_TOKENS = 800
 
 logging.basicConfig(
     level=logging.INFO,
@@ -62,6 +73,9 @@ def convert_reference_to_wav(input_path: str, output_path: str) -> None:
                 "-y",
                 "-i",
                 input_path,
+                # 너무 긴 ref audio는 앞 15초만 사용
+                "-t",
+                str(MAX_REF_DURATION_MS / 1000),
                 "-ac",
                 "1",
                 "-ar",
@@ -98,8 +112,40 @@ def get_wav_array_duration_ms(wav: Any, sample_rate: int | None) -> int | None:
     return int((len(wav) / sample_rate) * 1000)
 
 
-def is_abnormal_audio_duration(duration_ms: int | None) -> bool:
-    return duration_ms is not None and duration_ms > MAX_AUDIO_DURATION_MS
+def get_max_duration_ms_for_text(text: str) -> int:
+    """
+    문장 길이에 따른 비정상 음성 길이 기준.
+    짧은 문장은 15초까지 기다릴 필요가 없음.
+    """
+    text_len = len(text.strip())
+
+    # 최소 4초는 허용
+    # 글자당 180ms 정도 허용
+    # 그래도 최댓값은 15초
+    return min(MAX_AUDIO_DURATION_MS, max(4000, text_len * 180))
+
+
+def is_abnormal_audio_duration(duration_ms: int | None, text: str | None = None) -> bool:
+    if duration_ms is None:
+        return False
+
+    if text is None:
+        return duration_ms > MAX_AUDIO_DURATION_MS
+
+    return duration_ms > get_max_duration_ms_for_text(text)
+
+
+def get_max_new_tokens_for_text(text: str, upper_limit: int = MAX_NEW_TOKENS) -> int:
+    """
+    문장 길이에 따라 max_new_tokens를 동적으로 제한.
+    짧은 문장에 800 같은 큰 값을 주면 EOS 실패 시 너무 길게 생성될 수 있음.
+    """
+    text_len = len(text.strip())
+
+    # 짧은 문장도 최소 128은 허용
+    # 글자 수에 따라 증가
+    # 일반 생성 상한은 400
+    return min(upper_limit, max(128, text_len * 8))
 
 
 @app.on_event("startup")
@@ -133,6 +179,9 @@ def health() -> dict[str, Any]:
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         "chunkSize": CHUNK_SIZE,
         "maxNewTokens": MAX_NEW_TOKENS,
+        "retryMaxNewTokens": RETRY_MAX_NEW_TOKENS,
+        "minRefDurationMs": MIN_REF_DURATION_MS,
+        "maxRefDurationMs": MAX_REF_DURATION_MS,
         "maxAudioDurationMs": MAX_AUDIO_DURATION_MS,
     }
 
@@ -187,7 +236,7 @@ async def voice_clone(
         total_text_len = sum(text_lens)
 
         logger.info(
-            "[QWEN:REQ:BEGIN] requestId=%s count=%d language=%s xVectorOnly=%s totalTextLen=%d textLens=%s refFile=%s refContentType=%s chunkSize=%d maxNewTokens=%d maxAudioDurationMs=%d",
+            "[QWEN:REQ:BEGIN] requestId=%s count=%d language=%s xVectorOnly=%s totalTextLen=%d textLens=%s refFile=%s refContentType=%s chunkSize=%d maxNewTokens=%d retryMaxNewTokens=%d maxAudioDurationMs=%d",
             request_id,
             len(texts),
             language,
@@ -198,6 +247,7 @@ async def voice_clone(
             ref_audio.content_type,
             CHUNK_SIZE,
             MAX_NEW_TOKENS,
+            RETRY_MAX_NEW_TOKENS,
             MAX_AUDIO_DURATION_MS,
         )
 
@@ -238,11 +288,29 @@ async def voice_clone(
                     elapsed_ms(convert_started),
                 )
 
-                if ref_duration_ms > 15000:
+                # 핵심: 너무 짧은 reference audio는 거부
+                if ref_duration_ms < MIN_REF_DURATION_MS:
                     logger.warning(
-                        "[QWEN:REF:LONG] requestId=%s durationMs=%d recommendedMs=3000~15000",
+                        "[QWEN:REF:TOO_SHORT] requestId=%s durationMs=%d minimumMs=%d",
                         request_id,
                         ref_duration_ms,
+                        MIN_REF_DURATION_MS,
+                    )
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Reference audio is too short. "
+                            f"durationMs={ref_duration_ms}, minimumMs={MIN_REF_DURATION_MS}. "
+                            f"Please upload at least 3 seconds of clean speech."
+                        ),
+                    )
+
+                if ref_duration_ms > MAX_REF_DURATION_MS:
+                    logger.warning(
+                        "[QWEN:REF:LONG_TRIMMED] requestId=%s durationMs=%d usedMs=%d",
+                        request_id,
+                        ref_duration_ms,
+                        MAX_REF_DURATION_MS,
                     )
 
                 prompt_started = perf_counter()
@@ -273,8 +341,14 @@ async def voice_clone(
                     chunk_total = (len(texts) + CHUNK_SIZE - 1) // CHUNK_SIZE
                     chunk_started = perf_counter()
 
+                    # chunk 안에서 가장 긴 문장을 기준으로 max_new_tokens 설정
+                    chunk_max_new_tokens = max(
+                        get_max_new_tokens_for_text(text, MAX_NEW_TOKENS)
+                        for text in chunk
+                    )
+
                     logger.info(
-                        "[QWEN:CHUNK:BEGIN] requestId=%s chunk=%d/%d start=%d count=%d totalTextLen=%d textLens=%s texts=%s",
+                        "[QWEN:CHUNK:BEGIN] requestId=%s chunk=%d/%d start=%d count=%d totalTextLen=%d textLens=%s maxNewTokens=%d texts=%s",
                         request_id,
                         chunk_index,
                         chunk_total,
@@ -282,6 +356,7 @@ async def voice_clone(
                         len(chunk),
                         sum(len(text) for text in chunk),
                         [len(text) for text in chunk],
+                        chunk_max_new_tokens,
                         chunk,
                     )
 
@@ -292,7 +367,7 @@ async def voice_clone(
                             text=chunk,
                             language=[language] * len(chunk),
                             voice_clone_prompt=prompt,
-                            max_new_tokens=MAX_NEW_TOKENS,
+                            max_new_tokens=chunk_max_new_tokens,
                         )
                     except Exception:
                         logger.exception(
@@ -324,22 +399,23 @@ async def voice_clone(
 
                     for local_idx, chunk_wav in enumerate(chunk_wavs):
                         global_idx = chunk_start + local_idx
+                        bad_text = chunk[local_idx]
                         duration_ms = get_wav_array_duration_ms(chunk_wav, chunk_sr)
 
-                        if not is_abnormal_audio_duration(duration_ms):
+                        if not is_abnormal_audio_duration(duration_ms, bad_text):
                             continue
 
-                        bad_text = chunk[local_idx]
+                        allowed_duration_ms = get_max_duration_ms_for_text(bad_text)
 
                         logger.warning(
-                            "[QWEN:ITEM:ABNORMAL] requestId=%s chunk=%d/%d globalIndex=%d localIndex=%d durationMs=%s maxDurationMs=%d text=%r",
+                            "[QWEN:ITEM:ABNORMAL] requestId=%s chunk=%d/%d globalIndex=%d localIndex=%d durationMs=%s allowedDurationMs=%d text=%r",
                             request_id,
                             chunk_index,
                             chunk_total,
                             global_idx,
                             local_idx,
                             duration_ms,
-                            MAX_AUDIO_DURATION_MS,
+                            allowed_duration_ms,
                             bad_text,
                         )
 
@@ -350,19 +426,25 @@ async def voice_clone(
                         for retry_attempt in range(1, MAX_ITEM_RETRIES + 1):
                             retry_started = perf_counter()
 
+                            retry_max_new_tokens = get_max_new_tokens_for_text(
+                                bad_text,
+                                RETRY_MAX_NEW_TOKENS,
+                            )
+
                             try:
                                 retry_wavs, retry_sr = model.generate_voice_clone(
                                     text=[bad_text],
                                     language=[language],
                                     voice_clone_prompt=prompt,
-                                    max_new_tokens=RETRY_MAX_NEW_TOKENS,
+                                    max_new_tokens=retry_max_new_tokens,
                                 )
                             except Exception:
                                 logger.exception(
-                                    "[QWEN:ITEM:RETRY:ERROR] requestId=%s globalIndex=%d attempt=%d text=%r",
+                                    "[QWEN:ITEM:RETRY:ERROR] requestId=%s globalIndex=%d attempt=%d maxNewTokens=%d text=%r",
                                     request_id,
                                     global_idx,
                                     retry_attempt,
+                                    retry_max_new_tokens,
                                     bad_text,
                                 )
                                 continue
@@ -392,26 +474,28 @@ async def voice_clone(
                             retry_duration_ms = get_wav_array_duration_ms(retry_wavs[0], retry_sr)
 
                             logger.info(
-                                "[QWEN:ITEM:RETRY:DONE] requestId=%s globalIndex=%d attempt=%d retryDurationMs=%s elapsedMs=%d text=%r",
+                                "[QWEN:ITEM:RETRY:DONE] requestId=%s globalIndex=%d attempt=%d retryDurationMs=%s allowedDurationMs=%d maxNewTokens=%d elapsedMs=%d text=%r",
                                 request_id,
                                 global_idx,
                                 retry_attempt,
                                 retry_duration_ms,
+                                allowed_duration_ms,
+                                retry_max_new_tokens,
                                 elapsed_ms(retry_started),
                                 bad_text,
                             )
 
-                            if not is_abnormal_audio_duration(retry_duration_ms):
+                            if not is_abnormal_audio_duration(retry_duration_ms, bad_text):
                                 retry_wav = retry_wavs[0]
                                 break
 
                             logger.error(
-                                "[QWEN:ITEM:RETRY:ABNORMAL] requestId=%s globalIndex=%d attempt=%d durationMs=%s maxDurationMs=%d text=%r",
+                                "[QWEN:ITEM:RETRY:ABNORMAL] requestId=%s globalIndex=%d attempt=%d durationMs=%s allowedDurationMs=%d text=%r",
                                 request_id,
                                 global_idx,
                                 retry_attempt,
                                 retry_duration_ms,
-                                MAX_AUDIO_DURATION_MS,
+                                allowed_duration_ms,
                                 bad_text,
                             )
 
@@ -420,7 +504,8 @@ async def voice_clone(
                                 status_code=502,
                                 detail=(
                                     f"Qwen generated abnormal audio duration at index={global_idx}, "
-                                    f"durationMs={retry_duration_ms or duration_ms}"
+                                    f"durationMs={retry_duration_ms or duration_ms}, "
+                                    f"allowedDurationMs={allowed_duration_ms}"
                                 ),
                             )
 
@@ -436,6 +521,7 @@ async def voice_clone(
                             "start": chunk_start,
                             "count": len(chunk),
                             "elapsedMs": chunk_ms,
+                            "maxNewTokens": chunk_max_new_tokens,
                         }
                     )
 
@@ -490,19 +576,24 @@ async def voice_clone(
                 encode_ms,
             )
 
-            if is_abnormal_audio_duration(duration_ms):
+            if is_abnormal_audio_duration(duration_ms, texts[idx]):
+                allowed_duration_ms = get_max_duration_ms_for_text(texts[idx])
+
                 logger.error(
-                    "[QWEN:ITEM:TOO_LONG] requestId=%s index=%d textLen=%d durationMs=%s maxDurationMs=%d text=%r",
+                    "[QWEN:ITEM:TOO_LONG] requestId=%s index=%d textLen=%d durationMs=%s allowedDurationMs=%d text=%r",
                     request_id,
                     idx,
                     text_lens[idx] if idx < len(text_lens) else None,
                     duration_ms,
-                    MAX_AUDIO_DURATION_MS,
+                    allowed_duration_ms,
                     texts[idx] if idx < len(texts) else None,
                 )
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Qwen generated abnormal audio duration at index={idx}, durationMs={duration_ms}",
+                    detail=(
+                        f"Qwen generated abnormal audio duration at index={idx}, "
+                        f"durationMs={duration_ms}, allowedDurationMs={allowed_duration_ms}"
+                    ),
                 )
 
             audios.append(
