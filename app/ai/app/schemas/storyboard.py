@@ -22,6 +22,8 @@ WebtoonSentenceType = Literal["DIALOGUE", "NARRATION"]
 
 class ChildInfo(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
+    nameKo: str | None = Field(default=None, min_length=1, max_length=100)
+    nameEn: str | None = Field(default=None, min_length=1, max_length=100)
     age: int = Field(..., ge=1, le=18)
     gender: Gender
 

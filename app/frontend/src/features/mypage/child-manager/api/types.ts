@@ -7,6 +7,8 @@ export type PersonRoleApi = 'CHILD' | 'COMPANION'
 export interface PersonResponse {
   id: PersonId
   name: string
+  nameKo?: string | null
+  nameEn?: string | null
   age: number
   gender: PersonGenderApi
   role: PersonRoleApi
@@ -14,6 +16,8 @@ export interface PersonResponse {
 
 export interface CreatePersonRequest {
   name: string
+  nameKo?: string
+  nameEn?: string
   age: number
   gender: PersonGenderApi
   role: PersonRoleApi
@@ -21,6 +25,8 @@ export interface CreatePersonRequest {
 
 export interface UpdatePersonRequest {
   name?: string
+  nameKo?: string
+  nameEn?: string
   age?: number
   gender?: PersonGenderApi
 }
@@ -30,6 +36,8 @@ export function mapPerson(payload: PersonResponse, userId: number): Person {
     id: payload.id,
     userId,
     name: payload.name,
+    nameKo: payload.nameKo ?? payload.name,
+    nameEn: payload.nameEn ?? '',
     age: payload.age,
     gender: mapGender(payload.gender),
     role: mapRole(payload.role),

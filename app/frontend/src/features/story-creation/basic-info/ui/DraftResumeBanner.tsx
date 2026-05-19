@@ -200,7 +200,10 @@ function parseChildNames(json: string): string[] {
     const parsed: unknown = JSON.parse(json)
     if (!Array.isArray(parsed)) return []
     return parsed
-      .map(c => (c as Partial<MainCharacterPayload>).name?.trim())
+      .map(c => {
+        const child = c as Partial<MainCharacterPayload>
+        return child.nameKo?.trim() || child.name?.trim()
+      })
       .filter((n): n is string => Boolean(n))
   } catch {
     return []

@@ -16,6 +16,8 @@ import jakarta.validation.constraints.NotNull
  */
 data class CreatePersonRequest(
     @field:NotBlank val name: String,
+    val nameKo: String? = null,
+    val nameEn: String? = null,
     @field:NotNull
     @field:Min(value = 0, message = "나이는 0 이상이어야 합니다.")
     @field:Max(value = 150, message = "나이는 150 이하여야 합니다.")
@@ -24,7 +26,9 @@ data class CreatePersonRequest(
     @field:NotBlank val role: String,
 ) {
     fun toCommand(): CreatePersonCommand = CreatePersonCommand(
-        name = name,
+        name = nameKo?.trim()?.takeIf { it.isNotEmpty() } ?: name.trim(),
+        nameKo = nameKo?.trim()?.takeIf { it.isNotEmpty() } ?: name.trim(),
+        nameEn = nameEn?.trim()?.takeIf { it.isNotEmpty() },
         age = age ?: 0,
         gender = Gender.valueOf(gender.uppercase()),
         role = PersonRole.valueOf(role.uppercase()),
@@ -34,13 +38,17 @@ data class CreatePersonRequest(
 /** 인물 수정 요청. 모든 필드 nullable — 전달된 값만 부분 업데이트. */
 data class ModifyPersonRequest(
     val name: String?,
+    val nameKo: String? = null,
+    val nameEn: String? = null,
     @field:Min(value = 0, message = "나이는 0 이상이어야 합니다.")
     @field:Max(value = 150, message = "나이는 150 이하여야 합니다.")
     val age: Int?,
     val gender: String?,
 ) {
     fun toCommand(): ModifyPersonCommand = ModifyPersonCommand(
-        name = name,
+        name = nameKo?.trim()?.takeIf { it.isNotEmpty() } ?: name?.trim()?.takeIf { it.isNotEmpty() },
+        nameKo = nameKo?.trim()?.takeIf { it.isNotEmpty() },
+        nameEn = nameEn?.trim()?.takeIf { it.isNotEmpty() },
         age = age,
         gender = gender?.let { Gender.valueOf(it.uppercase()) },
     )

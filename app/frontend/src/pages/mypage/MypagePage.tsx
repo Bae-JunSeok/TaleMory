@@ -145,6 +145,8 @@ export function MypagePage() {
         personId: modal.person.id,
         body: {
           name: draft.name,
+          nameKo: draft.nameKo,
+          nameEn: draft.nameEn,
           age: draft.age,
           gender: mapGenderToApi(draft.gender),
         },
@@ -152,6 +154,8 @@ export function MypagePage() {
     } else {
       await personPost.mutateAsync({
         name: draft.name,
+        nameKo: draft.nameKo,
+        nameEn: draft.nameEn,
         age: draft.age,
         gender: mapGenderToApi(draft.gender),
         role: 'CHILD',

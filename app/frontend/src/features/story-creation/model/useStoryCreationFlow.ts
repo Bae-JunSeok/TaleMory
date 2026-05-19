@@ -111,7 +111,7 @@ function writeProgressSnapshot(snapshot: Omit<CreationProgressSnapshot, 'savedAt
 
 const DEFAULT_DATA: StoryProject = {
   step1: {
-    children: [{ name: '', gender: '남자', age: '' }],
+    children: [{ name: '', nameKo: '', nameEn: '', gender: '남자', age: '' }],
     companions: '',
     level: '초급',
     travelDates: [],
@@ -403,7 +403,7 @@ export function useStoryCreationFlow(init?: UseStoryCreationFlowInit): UseStoryC
       ...prev,
       step1: {
         ...prev.step1,
-        children: [...prev.step1.children, { name: '', gender: '남자', age: '' }],
+        children: [...prev.step1.children, { name: '', nameKo: '', nameEn: '', gender: '남자', age: '' }],
       },
     }))
   }, [])
@@ -451,7 +451,7 @@ export function useStoryCreationFlow(init?: UseStoryCreationFlowInit): UseStoryC
         ...prev,
         step1: {
           ...prev.step1,
-          children: children.length > 0 ? children : [{ name: '', gender: '남자', age: '' }],
+          children: children.length > 0 ? children : [{ name: '', nameKo: '', nameEn: '', gender: '남자', age: '' }],
         },
       }
     })

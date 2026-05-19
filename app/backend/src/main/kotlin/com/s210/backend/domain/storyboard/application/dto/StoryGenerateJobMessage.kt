@@ -74,9 +74,14 @@ data class SummaryMeta(
 
 /** 동화 주인공 아이 정보. gender 는 "MALE" / "FEMALE". */
 data class ChildInfo(
+    /** AI 영어 본문/characterKey 에 사용할 안정적인 영문 이름. 레거시 데이터는 기존 name 으로 폴백. */
     val name: String,
     val age: Int,
     val gender: String,
+    /** 한국어 본문/사용자 표시용 이름. */
+    val nameKo: String? = null,
+    /** 영어 본문 spelling 고정용 이름. */
+    val nameEn: String? = null,
 )
 
 /** 여행 정보. 날짜는 AI 가 문자열로 받음 (시간/타임존 정보 불필요). */

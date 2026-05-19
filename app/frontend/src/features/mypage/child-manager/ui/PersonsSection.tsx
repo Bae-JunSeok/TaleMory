@@ -76,11 +76,11 @@ function PersonCard({
 
   return (
     <div className="mp-char-card">
-      <div className="mp-char-avatar">{person.name.charAt(0)}</div>
+      <div className="mp-char-avatar">{(person.nameKo || person.name).charAt(0)}</div>
       <div style={{ minWidth: 0 }}>
-        <div className="mp-char-name">{person.name}</div>
+        <div className="mp-char-name">{person.nameKo || person.name}</div>
         <div className="mp-char-meta">
-          {person.age}세 · {genderLabel}
+          {person.nameEn ? `${person.nameEn} · ` : ''}{person.age}세 · {genderLabel}
         </div>
       </div>
       <div className="mp-char-actions">

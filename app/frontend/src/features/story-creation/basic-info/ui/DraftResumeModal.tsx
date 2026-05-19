@@ -142,7 +142,7 @@ function formatChildren(json: string): string {
     const labels = parsed
       .map(c => {
         const partial = c as Partial<MainCharacterPayload>
-        const name = partial.name?.trim()
+        const name = partial.nameKo?.trim() || partial.name?.trim()
         if (!name) return null
         const age = partial.age
         return typeof age === 'number' ? `${name} (${age}세)` : name
