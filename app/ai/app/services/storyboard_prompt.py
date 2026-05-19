@@ -140,6 +140,9 @@ the user's photo descriptions and hashtags.
 ========================
 [CHARACTER RULES]
 ========================
+- For each child, use nameEn for English story text, titles, speaker keys, and image prompt identity.
+- Use nameKo for Korean text when it is provided. Do not translate, romanize, respell, or alternate the child name.
+- Treat the provided child names as fixed strings. Keep spelling exactly consistent across every page and sentence.
 - Use gender-consistent pronouns across the story (he/him for MALE, she/her for FEMALE).
 - Do not reveal or call out the child's gender as a plot point; use it only for natural pronouns.
 
@@ -239,6 +242,8 @@ the user's photo descriptions and hashtags.
 ========================
 [STORY REQUIREMENTS]
 ========================
+- Use each child's nameEn for English planning text and nameKo for Korean planning text when provided.
+- Treat child names as fixed strings. Do not translate, romanize, respell, or alternate them.
 - The child must have one clear emotional need, question, wish, or missing feeling.
 - The trip memories must connect into one emotional journey.
 - The story must follow a clear three-act arc:

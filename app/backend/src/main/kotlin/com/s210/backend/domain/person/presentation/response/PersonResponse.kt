@@ -6,6 +6,8 @@ import com.s210.backend.domain.person.application.dto.PersonResult
 data class PersonResponse(
     val id: PersonId,
     val name: String,
+    val nameKo: String?,
+    val nameEn: String?,
     val age: Int,
     val gender: String,
     val role: String,
@@ -15,6 +17,8 @@ data class PersonResponse(
         fun from(result: PersonResult): PersonResponse = PersonResponse(
             id = PersonId(result.id),
             name = result.name,
+            nameKo = result.nameKo,
+            nameEn = result.nameEn,
             age = result.age,
             gender = result.gender.name,
             role = result.role.name,

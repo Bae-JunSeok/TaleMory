@@ -1211,6 +1211,8 @@ def _webtoon_character_keys(request: StoryboardGenerateRequest) -> list[dict[str
             {
                 "characterKey": character_key,
                 "displayName": child.name,
+                "nameKo": child.nameKo,
+                "nameEn": child.nameEn,
                 "role": "child",
             }
         )

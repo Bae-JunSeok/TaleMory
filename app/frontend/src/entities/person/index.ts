@@ -10,6 +10,8 @@ export interface Person {
   id: PersonId
   userId: number
   name: string
+  nameKo?: string
+  nameEn?: string
   age: number
   gender?: 'male' | 'female' | 'other'
   role: PersonRole

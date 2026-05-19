@@ -21,7 +21,8 @@ const INTEGER_PATTERN = /^\d+$/
  */
 export function PersonEditModal({ initial, onClose, onSave }: Props) {
   const isEdit = !!initial
-  const [name, setName] = useState(initial?.name ?? '')
+  const [nameKo, setNameKo] = useState(initial?.nameKo ?? initial?.name ?? '')
+  const [nameEn, setNameEn] = useState(initial?.nameEn ?? '')
   const [gender, setGender] = useState<Gender | ''>(initial?.gender ?? '')
   const [age, setAge] = useState<string>(initial?.age != null ? String(initial.age) : '')
 
@@ -34,11 +35,14 @@ export function PersonEditModal({ initial, onClose, onSave }: Props) {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!gender) return
+    if (!nameKo.trim() || !nameEn.trim()) return
     if (!INTEGER_PATTERN.test(age.trim())) return
     const parsedAge = Number(age.trim())
     if (!Number.isInteger(parsedAge) || parsedAge < MIN_AGE || parsedAge > MAX_AGE) return
     onSave({
-      name: name.trim(),
+      name: nameKo.trim(),
+      nameKo: nameKo.trim(),
+      nameEn: nameEn.trim(),
       age: parsedAge,
       gender,
       role: 'child',
@@ -57,12 +61,23 @@ export function PersonEditModal({ initial, onClose, onSave }: Props) {
 
         {/* 이름 */}
         <label className="mp-field" style={{ display: 'block' }}>
-          <span className="mp-field-label">이름</span>
+          <span className="mp-field-label">한글 이름</span>
           <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
+            value={nameKo}
+            onChange={(e) => setNameKo(e.target.value)}
             required
             placeholder="예: 김별"
+            className="mp-input"
+          />
+        </label>
+
+        <label className="mp-field" style={{ display: 'block' }}>
+          <span className="mp-field-label">영문 이름</span>
+          <input
+            value={nameEn}
+            onChange={(e) => setNameEn(e.target.value)}
+            required
+            placeholder="예: Byeol"
             className="mp-input"
           />
         </label>

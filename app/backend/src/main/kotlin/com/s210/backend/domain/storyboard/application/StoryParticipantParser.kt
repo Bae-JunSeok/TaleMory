@@ -14,7 +14,7 @@ import tools.jackson.databind.ObjectMapper
  * 들어와도 이 한 곳만 수정하면 두 service 가 자동으로 영향을 받는다.
  *
  * 입력 데이터 가정:
- *  - `mainCharacterJson`: `[{ name, age, gender, personId? }, ...]` (배열)
+ *  - `mainCharacterJson`: `[{ name, nameKo?, nameEn?, age, gender, personId? }, ...]` (배열)
  *  - `companionsJson`: 자유 텍스트("엄마, 아빠") / 배열(["엄마","아빠"]) / 빈 문자열 모두 허용
  */
 @Component
@@ -24,7 +24,7 @@ class StoryParticipantParser(
 
     /**
      * mainCharacterJson 을 ChildInfo 리스트로 정규화.
-     * personId 는 AI 가 사용하지 않으므로 제외하고 name/age/gender 만 추출.
+     * personId 는 AI 가 사용하지 않으므로 제외하고 이름/나이/성별만 추출.
      * 필수 필드 누락된 row 는 silently skip.
      */
     fun parseChildren(json: String): List<ChildInfo> {
@@ -33,10 +33,13 @@ class StoryParticipantParser(
 
         val list = mutableListOf<ChildInfo>()
         for (node in root) {
-            val name = node.get("name")?.asString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val legacyName = node.get("name")?.asString()?.trim()?.takeIf { it.isNotEmpty() }
+            val nameKo = node.get("nameKo")?.asString()?.trim()?.takeIf { it.isNotEmpty() } ?: legacyName
+            val nameEn = node.get("nameEn")?.asString()?.trim()?.takeIf { it.isNotEmpty() } ?: legacyName
+            val storyName = nameEn ?: nameKo ?: continue
             val age = extractInt(node.get("age")) ?: continue
             val gender = node.get("gender")?.asString()?.uppercase()?.takeIf { it.isNotEmpty() } ?: continue
-            list.add(ChildInfo(name, age, gender))
+            list.add(ChildInfo(name = storyName, nameKo = nameKo, nameEn = nameEn, age = age, gender = gender))
         }
         return list
     }

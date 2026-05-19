@@ -27,7 +27,7 @@ interface ChildrenListProps {
  * 아이(주인공) 정보 다중 입력 리스트 — paper-craft 톤.
  *
  * - 상단: "저장된 아이 불러오기" 커스텀 팝오버 (네이티브 select 대신).
- * - 각 행: 이름 / 성별 / 나이 + 마지막 행은 (+) 추가, 그 외는 (−) 삭제.
+ * - 각 행: 한글 이름 / 영문 이름 / 성별 / 나이 + 마지막 행은 (+) 추가, 그 외는 (−) 삭제.
  * - 나이 input: OS 기본 spinner 대신 paper-craft ↑↓ 스테퍼.
  */
 export function ChildrenList({
@@ -64,9 +64,16 @@ export function ChildrenList({
             <div key={idx} className="cr-row">
               <input
                 type="text"
-                placeholder="이름"
-                value={child.name}
-                onChange={e => onChildUpdate(idx, { name: e.target.value })}
+                placeholder="한글 이름"
+                value={child.nameKo || child.name}
+                onChange={e => onChildUpdate(idx, { name: e.target.value, nameKo: e.target.value })}
+                className="cr-input"
+              />
+              <input
+                type="text"
+                placeholder="영문 이름"
+                value={child.nameEn}
+                onChange={e => onChildUpdate(idx, { nameEn: e.target.value })}
                 className="cr-input"
               />
               <select
@@ -229,7 +236,9 @@ function SavedChildPicker({
               >
                 <User className="w-4 h-4" style={{ color: 'var(--cr-caramel-deep)' }} />
                 <span>
-                  {p.name} <span style={{ opacity: 0.7 }}>({p.age}세)</span>
+                  {p.nameKo || p.name}
+                  {p.nameEn ? <span style={{ opacity: 0.7 }}> / {p.nameEn}</span> : null}
+                  <span style={{ opacity: 0.7 }}> ({p.age}세)</span>
                 </span>
               </button>
             </li>

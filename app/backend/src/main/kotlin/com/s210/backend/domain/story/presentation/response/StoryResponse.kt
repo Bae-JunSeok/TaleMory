@@ -187,7 +187,9 @@ data class OutroViewResponse(
 )
 
 data class MainCharacterView(
-    val name: String?
+    val name: String?,
+    val nameKo: String? = null,
+    val nameEn: String? = null,
 )
 
 /**

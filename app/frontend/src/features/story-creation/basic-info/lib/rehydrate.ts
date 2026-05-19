@@ -58,12 +58,17 @@ function parseChildren(json: string): StoryChild[] {
     if (!Array.isArray(parsed)) return fallbackChildren()
     const children: StoryChild[] = parsed
       .filter(p => p && typeof p.name === 'string' && typeof p.age === 'number')
-      .map(p => ({
-        name: p.name,
-        gender: apiGenderToStoryChild(p.gender),
-        age: String(p.age),
-        personId: typeof p.personId === 'string' ? p.personId : undefined,
-      }))
+      .map(p => {
+        const nameKo = p.nameKo?.trim() || p.name
+        return {
+          name: nameKo,
+          nameKo,
+          nameEn: p.nameEn?.trim() ?? '',
+          gender: apiGenderToStoryChild(p.gender),
+          age: String(p.age),
+          personId: typeof p.personId === 'string' ? p.personId : undefined,
+        }
+      })
     return children.length > 0 ? children : fallbackChildren()
   } catch {
     return fallbackChildren()
@@ -80,5 +85,5 @@ function parseCompanions(json: string): string {
 }
 
 function fallbackChildren(): StoryChild[] {
-  return [{ name: '', gender: '남자', age: '' }]
+  return [{ name: '', nameKo: '', nameEn: '', gender: '남자', age: '' }]
 }
