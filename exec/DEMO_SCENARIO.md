@@ -104,8 +104,8 @@
 - 위치: `/main` → BookshelfModal
 - 조작: 발행된 동화 클릭 → 청첩장(InvitationCard) 진입
 
-### STEP 15) 청첩장 (InvitationCard)
-![STEP 15 - 청첩장](img/15_invitation.png)
+### STEP 15) 공유 링크 (InvitationCard)
+![STEP 15 - 공유 링크](img/15_invitation.png)
 - 위치: `/viewer/:storyId`
 - 조작: 표지 + 동화 메타 + "동화책으로 보기" / "웹툰으로 보기" 선택
 
