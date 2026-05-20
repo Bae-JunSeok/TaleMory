@@ -18,7 +18,10 @@ export type Level = '초급' | '중급' | '고급'
 
 /** 제작 플로우에서 다루는 아이(캐릭터) 기본 정보. */
 export interface StoryChild {
+  /** 기존 화면/레거시 코드 호환용 표시 이름. 한글 이름과 동일하게 유지한다. */
   name: string
+  nameKo: string
+  nameEn: string
   gender: Gender
   age: string
   /**

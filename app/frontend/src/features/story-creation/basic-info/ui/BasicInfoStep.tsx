@@ -14,6 +14,7 @@ import { TravelDatePicker } from './TravelDatePicker'
 import type { PersonResponse, StoryModeApi } from '../api/types'
 import { usePersonsQuery } from '../model/usePersonsQuery'
 import { usePersonPost } from '../model/usePersonPost'
+import { usePersonUpdate } from '../model/usePersonUpdate'
 import { useStoryPost } from '../model/useStoryPost'
 import { useStoryUpdate } from '../model/useStoryUpdate'
 import { useStoryboardSummaryQuery } from '../../storyboard-prompt'
@@ -87,6 +88,7 @@ export function BasicInfoStep({
 
   const personsQuery = usePersonsQuery('CHILD')
   const personPost = usePersonPost()
+  const personUpdate = usePersonUpdate()
   const storyPost = useStoryPost()
   const storyUpdate = useStoryUpdate()
 
@@ -110,8 +112,11 @@ export function BasicInfoStep({
 
   const handleLoadPerson = useCallback(
     (person: PersonResponse) => {
+      const nameKo = person.nameKo?.trim() || person.name
       onChildAppend({
-        name: person.name,
+        name: nameKo,
+        nameKo,
+        nameEn: person.nameEn?.trim() ?? '',
         gender: apiGenderToStoryChild(person.gender),
         age: String(person.age),
         personId: person.id,
@@ -134,9 +139,12 @@ export function BasicInfoStep({
       return
     }
 
-    const validChildren = data.children.filter(c => c.name.trim() && parseChildAge(c.age) !== null)
+    const validChildren = data.children.filter(c => {
+      const nameKo = (c.nameKo || c.name).trim()
+      return nameKo && c.nameEn.trim() && parseChildAge(c.age) !== null
+    })
     if (validChildren.length === 0) {
-      setSubmitError('아이 정보를 최소 한 명 이상 입력해주세요.')
+      setSubmitError('아이의 한글 이름, 영문 이름, 나이를 최소 한 명 이상 입력해주세요.')
       return
     }
 
@@ -146,11 +154,27 @@ export function BasicInfoStep({
         await Promise.all(
           data.children.map(async (child, index) => {
             const parsedAge = parseChildAge(child.age)
-            if (!child.name.trim() || parsedAge === null) return null
-            if (child.personId) return child
+            const nameKo = (child.nameKo || child.name).trim()
+            const nameEn = child.nameEn.trim()
+            if (!nameKo || !nameEn || parsedAge === null) return null
+            if (child.personId) {
+              await personUpdate.mutateAsync({
+                id: child.personId,
+                body: {
+                  name: nameKo,
+                  nameKo,
+                  nameEn,
+                  age: parsedAge,
+                  gender: storyChildGenderToApi(child.gender),
+                },
+              })
+              return { ...child, name: nameKo, nameKo, nameEn }
+            }
 
             const created = await personPost.mutateAsync({
-              name: child.name.trim(),
+              name: nameKo,
+              nameKo,
+              nameEn,
               age: parsedAge,
               gender: storyChildGenderToApi(child.gender),
               role: 'CHILD',
@@ -163,7 +187,9 @@ export function BasicInfoStep({
 
       const mainCharactersPayload = resolved.map(c => ({
         personId: c.personId,
-        name: c.name.trim(),
+        name: (c.nameKo || c.name).trim(),
+        nameKo: (c.nameKo || c.name).trim(),
+        nameEn: c.nameEn.trim(),
         age: parseChildAge(c.age) ?? 0,
         gender: storyChildGenderToApi(c.gender),
       }))
@@ -210,6 +236,7 @@ export function BasicInfoStep({
     onStaleStoryIdReset,
     onStoryCreated,
     personPost,
+    personUpdate,
     storyId,
     storyPost,
     storyUpdate,

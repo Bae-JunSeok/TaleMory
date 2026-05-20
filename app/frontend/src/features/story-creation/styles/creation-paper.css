@@ -341,12 +341,21 @@
   padding-left: 40px;
 }
 
-/* row (이름 / 성별 / 나이 / 추가) */
+/* row (한글 이름 / 영문 이름 / 성별 / 나이 / 추가) */
 .cr-row {
   display: grid;
-  grid-template-columns: 1.2fr 1fr 0.8fr auto;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(86px, 0.7fr) minmax(86px, 0.7fr) auto;
   gap: 10px;
   align-items: center;
+}
+@media (max-width: 768px) {
+  .cr-row {
+    grid-template-columns: 1fr 1fr auto;
+  }
+  .cr-row .cr-input:first-child,
+  .cr-row .cr-input:nth-child(2) {
+    grid-column: span 3;
+  }
 }
 .cr-icon-btn-add,
 .cr-icon-btn-remove {
