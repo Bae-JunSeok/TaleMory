@@ -1,11 +1,13 @@
 import base64
 import json
 import mimetypes
+import re
 import time
 from functools import lru_cache
 from urllib import error, parse, request
 
 import boto3
+import circuitbreaker
 
 from app.core.config import settings
 from app.schemas.storyboard_image import (
@@ -34,6 +36,15 @@ _COVER_PAGE_NUMBER = 0
 _GEMINI_RETRY_DELAY_SECONDS = 0.5
 _CHARACTER_REFERENCE_OBJECT_PATH_TEMPLATE = "stories/{story_id}/storyboard-character/reference.png"
 _MAX_GEMINI_REFERENCE_IMAGES = 3
+_GEMINI_IMAGE_HTTP_ERROR_RE = re.compile(r"Gemini image generation failed: (\d+)")
+
+
+_gemini_image_circuit_breaker = circuitbreaker.CircuitBreaker(
+    name="gemini-image",
+    failure_threshold=settings.IMAGE_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+    recovery_timeout=settings.IMAGE_CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SEC,
+    expected_exception=lambda exc_type, exc: _is_gemini_image_provider_failure(exc),
+)
 
 
 def _apply_env_prefix(relative_key: str) -> str:
@@ -614,6 +625,27 @@ def _call_gemini_image_api(
     if not settings.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
+    return _call_gemini_image_api_raw(
+        final_prompt,
+        character_reference_image_urls,
+        character_reference_image_s3_keys,
+        reference_image_urls,
+        reference_image_s3_keys,
+        seed,
+        model,
+    )
+
+
+@_gemini_image_circuit_breaker
+def _call_gemini_image_api_raw(
+    final_prompt: str,
+    character_reference_image_urls: list[str],
+    character_reference_image_s3_keys: list[str],
+    reference_image_urls: list[str],
+    reference_image_s3_keys: list[str],
+    seed: int,
+    model: str | None = None,
+) -> dict:
     target_model = model or settings.STORYBOARD_IMAGE_MODEL
     api_url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -644,6 +676,22 @@ def _call_gemini_image_api(
         raise ValueError(f"Gemini image generation failed: {exc.code} {body}") from exc
     except error.URLError as exc:
         raise RuntimeError(f"Gemini image generation network error: {exc.reason}") from exc
+
+
+def _is_gemini_image_provider_failure(exc: BaseException) -> bool:
+    if isinstance(exc, RuntimeError) and "Gemini image generation network error" in str(exc):
+        return True
+    if not isinstance(exc, ValueError):
+        return False
+    match = _GEMINI_IMAGE_HTTP_ERROR_RE.search(str(exc))
+    if not match:
+        return False
+    status_code = int(match.group(1))
+    return status_code == 429 or status_code >= 500
+
+
+def reset_image_circuit_breakers() -> None:
+    _gemini_image_circuit_breaker.reset()
 
 
 def _build_gemini_parts(
