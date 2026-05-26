@@ -1,3 +1,8 @@
+import logging
+
+import pytest
+
+from app.services import storyboard_service
 from app.schemas.storyboard import StoryboardGenerateRequest
 from app.core.config import settings
 from app.services.storyboard_prompt import STORYBOARD_SYSTEM_PROMPT, WEBTOON_STORYBOARD_SYSTEM_PROMPT
@@ -22,6 +27,7 @@ from app.schemas.storyboard import (
 def setup_function() -> None:
     settings.OPENAI_API_KEY = None
     settings.GEMINI_API_KEY = None
+    storyboard_service.reset_story_circuit_breakers()
 
 
 def test_storyboard_system_prompt_requires_rough_sketch_image_prompt() -> None:
@@ -85,6 +91,67 @@ def test_gemini_webtoon_input_can_omit_image_blocks() -> None:
     )
 
     assert all(block["type"] != "input_image" for block in content)
+
+
+def test_openai_storyboard_circuit_breaker_skips_provider_after_failures(caplog) -> None:
+    caplog.set_level(logging.WARNING)
+    calls = {"count": 0}
+
+    class APIConnectionError(Exception):
+        pass
+
+    class FakeResponses:
+        def create(self, **kwargs):
+            del kwargs
+            calls["count"] += 1
+            raise APIConnectionError("simulated openai connection failure")
+
+    class FakeClient:
+        responses = FakeResponses()
+
+    for _ in range(settings.STORY_CIRCUIT_BREAKER_FAILURE_THRESHOLD):
+        with pytest.raises(APIConnectionError):
+            storyboard_service._create_openai_storyboard_response(FakeClient(), {"model": "test"})
+
+    with pytest.raises(storyboard_service.circuitbreaker.CircuitBreakerError):
+        storyboard_service._create_openai_storyboard_response(FakeClient(), {"model": "test"})
+
+    assert calls["count"] == settings.STORY_CIRCUIT_BREAKER_FAILURE_THRESHOLD
+    assert "[CIRCUIT:openai-storyboard] open; skipping provider call" in caplog.text
+
+
+def test_gemini_storyboard_circuit_breaker_skips_provider_after_failures(monkeypatch, caplog) -> None:
+    settings.GEMINI_API_KEY = "test-key"
+    storyboard_service.reset_story_circuit_breakers()
+    caplog.set_level(logging.WARNING)
+    calls = {"count": 0}
+
+    def fake_urlopen(req, timeout=180):
+        del req, timeout
+        calls["count"] += 1
+        raise storyboard_service.url_error.URLError("simulated timeout")
+
+    monkeypatch.setattr(storyboard_service.url_request, "urlopen", fake_urlopen)
+
+    for _ in range(settings.STORY_CIRCUIT_BREAKER_FAILURE_THRESHOLD):
+        with pytest.raises(RuntimeError, match="Gemini storyboard generation network error"):
+            storyboard_service._call_gemini_storyboard_api(
+                model="gemini-test",
+                system_prompt="system",
+                input_content=[{"type": "input_text", "text": "prompt"}],
+                response_schema={"type": "object", "properties": {}},
+            )
+
+    with pytest.raises(storyboard_service.circuitbreaker.CircuitBreakerError):
+        storyboard_service._call_gemini_storyboard_api(
+            model="gemini-test",
+            system_prompt="system",
+            input_content=[{"type": "input_text", "text": "prompt"}],
+            response_schema={"type": "object", "properties": {}},
+        )
+
+    assert calls["count"] == settings.STORY_CIRCUIT_BREAKER_FAILURE_THRESHOLD
+    assert "[CIRCUIT:gemini-storyboard] open; skipping provider call" in caplog.text
 
 
 def test_local_storyboard_generation_uses_rough_sketch_image_prompt() -> None:

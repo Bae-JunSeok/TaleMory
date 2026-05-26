@@ -1,9 +1,9 @@
 import json
 import logging
 
-from app.core.config import settings
+import circuitbreaker
 
-logger = logging.getLogger(__name__)
+from app.core.config import settings
 from app.schemas.storyboard import UsageInfo
 from app.schemas.storyboard_summary import (
     StoryboardSummaryDraft,
@@ -23,6 +23,15 @@ from app.services.storyboard_service import (
     _extract_token_usage,
     _resolve_openai_image_url,
     _to_openai_strict_json_schema,
+)
+
+logger = logging.getLogger(__name__)
+
+_openai_summary_circuit_breaker = circuitbreaker.CircuitBreaker(
+    name="openai-story-summary",
+    failure_threshold=settings.STORY_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+    recovery_timeout=settings.STORY_CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SEC,
+    expected_exception=lambda exc_type, exc: _is_openai_provider_failure(exc),
 )
 
 
@@ -172,7 +181,7 @@ def _request_summary_with_openai(
         settings.STORYBOARD_SUMMARY_MODEL, len(input_content), error_label,
     )
     try:
-        response = client.responses.create(**request_args)
+        response = _create_openai_summary_response(client, request_args)
     except OpenAIError as exc:
         logger.exception("[SUMMARY] OpenAI call failed (%s)", error_label)
         raise ValueError(f"OpenAI storyboard summary {error_label} failed: {exc}") from exc
@@ -186,6 +195,36 @@ def _request_summary_with_openai(
         parsed_with_usage.usage.costUsd,
     )
     return parsed_with_usage
+
+
+def _create_openai_summary_response(client: object, request_args: dict) -> object:
+    try:
+        return _create_openai_summary_response_raw(client, request_args)
+    except circuitbreaker.CircuitBreakerError:
+        logger.warning(
+            "[CIRCUIT:openai-story-summary] open; skipping provider call remainingSec=%s",
+            _openai_summary_circuit_breaker.open_remaining,
+        )
+        raise
+
+
+@_openai_summary_circuit_breaker
+def _create_openai_summary_response_raw(client: object, request_args: dict) -> object:
+    return client.responses.create(**request_args)
+
+
+def _is_openai_provider_failure(exc: BaseException) -> bool:
+    class_name = exc.__class__.__name__
+    if class_name in {"APIConnectionError", "APITimeoutError", "RateLimitError", "InternalServerError"}:
+        return True
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        return False
+    return int(status_code) == 429 or int(status_code) >= 500
+
+
+def reset_story_circuit_breakers() -> None:
+    _openai_summary_circuit_breaker.reset()
 
 
 def _apply_usage(

@@ -30,6 +30,7 @@ from app.services.final_illustration_service import (
 
 def setup_function() -> None:
     final_illustration_service.reset_image_circuit_breakers()
+    final_illustration_layout_service.reset_layout_circuit_breakers()
 
 
 def _sample_item() -> FinalIllustrationGenerateItemRequest:
@@ -240,3 +241,38 @@ def test_analyze_final_illustration_layout_parses_gemini_json(monkeypatch) -> No
 
     assert result.model == "gemini-3-flash-preview"
     assert result.characters[0].name == "Lina"
+
+
+def test_gemini_layout_circuit_breaker_skips_provider_after_failures(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    final_illustration_layout_service.reset_layout_circuit_breakers()
+    caplog.set_level(logging.WARNING)
+    calls = {"count": 0}
+
+    def fake_urlopen(req, timeout=120):
+        del req, timeout
+        calls["count"] += 1
+        raise final_illustration_layout_service.error.URLError("simulated timeout")
+
+    monkeypatch.setattr(
+        final_illustration_layout_service,
+        "_load_layout_image",
+        lambda request_model: ("image/png", b"png"),
+    )
+    monkeypatch.setattr(final_illustration_layout_service.request, "urlopen", fake_urlopen)
+
+    for _ in range(settings.LAYOUT_CIRCUIT_BREAKER_FAILURE_THRESHOLD):
+        with pytest.raises(RuntimeError, match="Gemini layout analysis network error"):
+            final_illustration_layout_service._call_gemini_layout_api(
+                _sample_layout_request(),
+                "gemini-layout-test",
+            )
+
+    with pytest.raises(final_illustration_layout_service.circuitbreaker.CircuitBreakerError):
+        final_illustration_layout_service._call_gemini_layout_api(
+            _sample_layout_request(),
+            "gemini-layout-test",
+        )
+
+    assert calls["count"] == settings.LAYOUT_CIRCUIT_BREAKER_FAILURE_THRESHOLD
+    assert "[CIRCUIT:gemini-layout] open; skipping provider call" in caplog.text
