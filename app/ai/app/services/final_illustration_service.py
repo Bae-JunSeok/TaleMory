@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import re
 import time
 from urllib import error, parse, request
@@ -28,6 +29,8 @@ from app.services.storyboard_image_service import (
     _resolve_public_url,
     _upload_to_s3,
 )
+
+logger = logging.getLogger(__name__)
 
 _ONE_PIXEL_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wn8J9sAAAAASUVORK5CYII="
@@ -391,7 +394,14 @@ def _replicate_request(api_url: str, payload: dict | None, method: str) -> dict:
     if not settings.REPLICATE_API_TOKEN:
         raise RuntimeError("REPLICATE_API_TOKEN is not configured")
 
-    return _replicate_request_raw(api_url, payload, method)
+    try:
+        return _replicate_request_raw(api_url, payload, method)
+    except circuitbreaker.CircuitBreakerError:
+        logger.warning(
+            "[CIRCUIT:replicate-image] open; skipping provider call remainingSec=%s",
+            _replicate_image_circuit_breaker.open_remaining,
+        )
+        raise
 
 
 @_replicate_image_circuit_breaker

@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import mimetypes
 import re
 import time
@@ -22,6 +23,8 @@ from app.schemas.storyboard_image import (
     StoryboardImageRegenerateResponse,
     StoryboardImageUsage,
 )
+
+logger = logging.getLogger(__name__)
 
 _ONE_PIXEL_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wn8J9sAAAAASUVORK5CYII="
@@ -625,15 +628,22 @@ def _call_gemini_image_api(
     if not settings.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
-    return _call_gemini_image_api_raw(
-        final_prompt,
-        character_reference_image_urls,
-        character_reference_image_s3_keys,
-        reference_image_urls,
-        reference_image_s3_keys,
-        seed,
-        model,
-    )
+    try:
+        return _call_gemini_image_api_raw(
+            final_prompt,
+            character_reference_image_urls,
+            character_reference_image_s3_keys,
+            reference_image_urls,
+            reference_image_s3_keys,
+            seed,
+            model,
+        )
+    except circuitbreaker.CircuitBreakerError:
+        logger.warning(
+            "[CIRCUIT:gemini-image] open; skipping provider call remainingSec=%s",
+            _gemini_image_circuit_breaker.open_remaining,
+        )
+        raise
 
 
 @_gemini_image_circuit_breaker
