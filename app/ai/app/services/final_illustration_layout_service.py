@@ -1,10 +1,12 @@
 import base64
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 import json
 from urllib import error, parse, request
 
+import circuitbreaker
 from pydantic import ValidationError
 
 from app.core.config import settings
@@ -27,6 +29,15 @@ logger = logging.getLogger(__name__)
 # 결정적 실패 (candidates=[]) 는 정상 응답이라 retry 효과 없음 — BE 의 _layoutFailed[] +
 # viewer owner 재시도 배너로 별도 cover.
 LAYOUT_MAX_ATTEMPTS = 3
+_GEMINI_LAYOUT_HTTP_ERROR_RE = re.compile(r"Gemini layout analysis failed: (\d+)")
+
+
+_gemini_layout_circuit_breaker = circuitbreaker.CircuitBreaker(
+    name="gemini-layout",
+    failure_threshold=settings.LAYOUT_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+    recovery_timeout=settings.LAYOUT_CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SEC,
+    expected_exception=lambda exc_type, exc: _is_gemini_layout_provider_failure(exc),
+)
 LAYOUT_RETRY_BASE_BACKOFF_SEC = 1.0  # 1s → 2s → 4s
 
 
@@ -58,6 +69,8 @@ def analyze_final_illustration_layout(
                 )
             return parsed.model_copy(update={"model": model})
 
+        except circuitbreaker.CircuitBreakerError:
+            raise
         except Exception as exc:
             last_exc = exc
             if attempt >= LAYOUT_MAX_ATTEMPTS:
@@ -88,6 +101,18 @@ def analyze_final_illustration_layouts(
 
 
 def _call_gemini_layout_api(request_model: FinalIllustrationLayoutAnalysisRequest, model: str) -> dict:
+    try:
+        return _call_gemini_layout_api_raw(request_model, model)
+    except circuitbreaker.CircuitBreakerError:
+        logger.warning(
+            "[CIRCUIT:gemini-layout] open; skipping provider call remainingSec=%s",
+            _gemini_layout_circuit_breaker.open_remaining,
+        )
+        raise
+
+
+@_gemini_layout_circuit_breaker
+def _call_gemini_layout_api_raw(request_model: FinalIllustrationLayoutAnalysisRequest, model: str) -> dict:
     api_url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model}:generateContent?key={parse.quote(settings.GEMINI_API_KEY)}"
@@ -114,6 +139,22 @@ def _call_gemini_layout_api(request_model: FinalIllustrationLayoutAnalysisReques
         raise ValueError(f"Gemini layout analysis failed: {exc.code} {body}") from exc
     except error.URLError as exc:
         raise RuntimeError(f"Gemini layout analysis network error: {exc.reason}") from exc
+
+
+def _is_gemini_layout_provider_failure(exc: BaseException) -> bool:
+    if isinstance(exc, RuntimeError) and "Gemini layout analysis network error" in str(exc):
+        return True
+    if not isinstance(exc, ValueError):
+        return False
+    match = _GEMINI_LAYOUT_HTTP_ERROR_RE.search(str(exc))
+    if not match:
+        return False
+    status_code = int(match.group(1))
+    return status_code == 429 or status_code >= 500
+
+
+def reset_layout_circuit_breakers() -> None:
+    _gemini_layout_circuit_breaker.reset()
 
 
 def _build_gemini_layout_parts(request_model: FinalIllustrationLayoutAnalysisRequest) -> list[dict]:
