@@ -37,7 +37,7 @@
 
 | 이름 | 이용문 | 노현민 | 배준석 | 홍현기 | 권기범 | 강지석 |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| 프로필 | ![이용문]() | ![노현민]() | ![배준석]() | ![홍현기]() | <img src="exec/img/권기범.png" width="100%"> | <img src="exec/img/강지석.jpg" width="100%"> |
+| 프로필 | <img src="exec/img/default_profile.svg" width="150"> | <img src="exec/img/default_profile.svg" width="150"> | <img src="exec/img/default_profile.svg" width="150"> | <img src="exec/img/default_profile.svg" width="150"> | <img src="exec/img/권기범.png" width="150"> | <img src="exec/img/강지석.jpg" width="150"> |
 | 역할 | AI | BE / FE | AI | BE / FE | BE / Infra | BE / FE |
 
 ---
