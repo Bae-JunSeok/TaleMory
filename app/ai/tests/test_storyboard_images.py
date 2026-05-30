@@ -1,4 +1,7 @@
 import json
+import logging
+
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -11,6 +14,7 @@ client = TestClient(app)
 
 
 def setup_function() -> None:
+    storyboard_image_service.reset_image_circuit_breakers()
     settings.GEMINI_API_KEY = None
     settings.STORYBOARD_IMAGE_PUBLIC_BASE_URL = "https://cdn.example.com/storyboards"
     settings.STORYBOARD_IMAGE_S3_BUCKET = None
@@ -98,6 +102,30 @@ def test_call_gemini_image_api_sends_requested_seed() -> None:
     generation_config = captured_payload["generationConfig"]
     assert generation_config["responseModalities"] == ["Image"]
     assert generation_config["seed"] == 987654321
+
+
+def test_gemini_image_circuit_breaker_skips_provider_after_failures(monkeypatch, caplog) -> None:
+    settings.GEMINI_API_KEY = "test-key"
+    storyboard_image_service.reset_image_circuit_breakers()
+    caplog.set_level(logging.WARNING)
+    calls = {"count": 0}
+
+    def fake_urlopen(req, timeout=180):
+        del req, timeout
+        calls["count"] += 1
+        raise storyboard_image_service.error.URLError("simulated timeout")
+
+    monkeypatch.setattr(storyboard_image_service.request, "urlopen", fake_urlopen)
+
+    for _ in range(settings.IMAGE_CIRCUIT_BREAKER_FAILURE_THRESHOLD):
+        with pytest.raises(RuntimeError, match="Gemini image generation network error"):
+            storyboard_image_service._call_gemini_image_api("prompt", [], [], [], [], 1)
+
+    with pytest.raises(storyboard_image_service.circuitbreaker.CircuitBreakerError):
+        storyboard_image_service._call_gemini_image_api("prompt", [], [], [], [], 1)
+
+    assert calls["count"] == settings.IMAGE_CIRCUIT_BREAKER_FAILURE_THRESHOLD
+    assert "[CIRCUIT:gemini-image] open; skipping provider call" in caplog.text
 
 
 def test_standard_storyboard_image_prompt_ignores_webtoon_character_staging() -> None:

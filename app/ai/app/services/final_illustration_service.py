@@ -1,7 +1,11 @@
 import base64
 import json
+import logging
+import re
 import time
 from urllib import error, parse, request
+
+import circuitbreaker
 
 from app.core.config import settings
 from app.schemas.final_illustration import (
@@ -26,6 +30,8 @@ from app.services.storyboard_image_service import (
     _upload_to_s3,
 )
 
+logger = logging.getLogger(__name__)
+
 _ONE_PIXEL_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wn8J9sAAAAASUVORK5CYII="
 )
@@ -42,6 +48,15 @@ _DEFAULT_COVER_IMAGE_PROMPT = (
     "A children's storybook front cover composition. The main child stands in a welcoming story scene "
     "with the recurring motif visible. Leave clean open space near the upper third for the title overlay. "
     "Do not render text."
+)
+_REPLICATE_HTTP_ERROR_RE = re.compile(r"Replicate API request failed: (\d+)")
+
+
+_replicate_image_circuit_breaker = circuitbreaker.CircuitBreaker(
+    name="replicate-image",
+    failure_threshold=settings.IMAGE_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+    recovery_timeout=settings.IMAGE_CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SEC,
+    expected_exception=lambda exc_type, exc: _is_replicate_provider_failure(exc),
 )
 
 
@@ -379,6 +394,18 @@ def _replicate_request(api_url: str, payload: dict | None, method: str) -> dict:
     if not settings.REPLICATE_API_TOKEN:
         raise RuntimeError("REPLICATE_API_TOKEN is not configured")
 
+    try:
+        return _replicate_request_raw(api_url, payload, method)
+    except circuitbreaker.CircuitBreakerError:
+        logger.warning(
+            "[CIRCUIT:replicate-image] open; skipping provider call remainingSec=%s",
+            _replicate_image_circuit_breaker.open_remaining,
+        )
+        raise
+
+
+@_replicate_image_circuit_breaker
+def _replicate_request_raw(api_url: str, payload: dict | None, method: str) -> dict:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = request.Request(
         api_url,
@@ -397,6 +424,22 @@ def _replicate_request(api_url: str, payload: dict | None, method: str) -> dict:
         raise ValueError(f"Replicate API request failed: {exc.code} {body}") from exc
     except error.URLError as exc:
         raise RuntimeError(f"Replicate API network error: {exc.reason}") from exc
+
+
+def _is_replicate_provider_failure(exc: BaseException) -> bool:
+    if isinstance(exc, RuntimeError) and "Replicate API network error" in str(exc):
+        return True
+    if not isinstance(exc, ValueError):
+        return False
+    match = _REPLICATE_HTTP_ERROR_RE.search(str(exc))
+    if not match:
+        return False
+    status_code = int(match.group(1))
+    return status_code == 429 or status_code >= 500
+
+
+def reset_image_circuit_breakers() -> None:
+    _replicate_image_circuit_breaker.reset()
 
 
 def _quote_model_path(model_path: str) -> str:

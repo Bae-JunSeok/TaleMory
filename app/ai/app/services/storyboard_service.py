@@ -10,6 +10,7 @@ from urllib import parse as url_parse
 from urllib import request as url_request
 
 import boto3
+import circuitbreaker
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,21 @@ FIXED_PAGE_MAX = 20
 FIXED_MAGIC_LEVEL = "FANTASY"
 FIXED_USE_VISION = True
 FIXED_VISION_DETAIL = "low"
+_GEMINI_STORYBOARD_HTTP_ERROR_RE = re.compile(r"Gemini storyboard generation failed: (\d+)")
+
+
+_openai_storyboard_circuit_breaker = circuitbreaker.CircuitBreaker(
+    name="openai-storyboard",
+    failure_threshold=settings.STORY_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+    recovery_timeout=settings.STORY_CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SEC,
+    expected_exception=lambda exc_type, exc: _is_openai_provider_failure(exc),
+)
+_gemini_storyboard_circuit_breaker = circuitbreaker.CircuitBreaker(
+    name="gemini-storyboard",
+    failure_threshold=settings.STORY_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+    recovery_timeout=settings.STORY_CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SEC,
+    expected_exception=lambda exc_type, exc: _is_gemini_storyboard_provider_failure(exc),
+)
 
 
 def generate_storyboard(request: StoryboardGenerateRequest) -> StoryboardGenerateResponse:
@@ -186,22 +202,23 @@ def _generate_webtoon_with_openai(request: StoryboardGenerateRequest) -> Webtoon
         settings.WEBTOON_STORYBOARD_MODEL, len(input_content),
     )
 
+    request_args = {
+        "model": settings.WEBTOON_STORYBOARD_MODEL,
+        "input": [
+            {"role": "system", "content": WEBTOON_STORYBOARD_SYSTEM_PROMPT},
+            {"role": "user", "content": input_content},
+        ],
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "webtoon_storyboard_generation_response",
+                "strict": True,
+                "schema": schema,
+            }
+        },
+    }
     try:
-        response = client.responses.create(
-            model=settings.WEBTOON_STORYBOARD_MODEL,
-            input=[
-                {"role": "system", "content": WEBTOON_STORYBOARD_SYSTEM_PROMPT},
-                {"role": "user", "content": input_content},
-            ],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "webtoon_storyboard_generation_response",
-                    "strict": True,
-                    "schema": schema,
-                }
-            },
-        )
+        response = _create_openai_storyboard_response(client, request_args)
     except OpenAIError as exc:
         logger.exception("[STORY:WEBTOON:GEN] OpenAI call failed")
         raise ValueError(f"OpenAI webtoon storyboard generation failed: {exc}") from exc
@@ -242,22 +259,23 @@ def _generate_with_openai(request: StoryboardGenerateRequest) -> StoryboardGener
         settings.STORYBOARD_MODEL, len(input_content),
     )
 
+    request_args = {
+        "model": settings.STORYBOARD_MODEL,
+        "input": [
+            {"role": "system", "content": STORYBOARD_SYSTEM_PROMPT},
+            {"role": "user", "content": input_content},
+        ],
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "storyboard_generation_response",
+                "strict": True,
+                "schema": schema,
+            }
+        },
+    }
     try:
-        response = client.responses.create(
-            model=settings.STORYBOARD_MODEL,
-            input=[
-                {"role": "system", "content": STORYBOARD_SYSTEM_PROMPT},
-                {"role": "user", "content": input_content},
-            ],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "storyboard_generation_response",
-                    "strict": True,
-                    "schema": schema,
-                }
-            },
-        )
+        response = _create_openai_storyboard_response(client, request_args)
     except OpenAIError as exc:
         logger.exception("[STORY:GEN] OpenAI call failed")
         raise ValueError(f"OpenAI storyboard generation failed: {exc}") from exc
@@ -293,22 +311,23 @@ def _regenerate_webtoon_with_openai(request: WebtoonStoryboardRegenerateRequest)
     schema = _to_openai_strict_json_schema(WebtoonStoryboardGenerateResponse.model_json_schema())
     input_content = _build_openai_webtoon_regenerate_input_content(request)
 
+    request_args = {
+        "model": settings.WEBTOON_STORYBOARD_MODEL,
+        "input": [
+            {"role": "system", "content": WEBTOON_STORYBOARD_SYSTEM_PROMPT},
+            {"role": "user", "content": input_content},
+        ],
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "webtoon_storyboard_regeneration_response",
+                "strict": True,
+                "schema": schema,
+            }
+        },
+    }
     try:
-        response = client.responses.create(
-            model=settings.WEBTOON_STORYBOARD_MODEL,
-            input=[
-                {"role": "system", "content": WEBTOON_STORYBOARD_SYSTEM_PROMPT},
-                {"role": "user", "content": input_content},
-            ],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "webtoon_storyboard_regeneration_response",
-                    "strict": True,
-                    "schema": schema,
-                }
-            },
-        )
+        response = _create_openai_storyboard_response(client, request_args)
     except OpenAIError as exc:
         raise ValueError(f"OpenAI webtoon storyboard regeneration failed: {exc}") from exc
 
@@ -338,22 +357,23 @@ def _regenerate_with_openai(request: StoryboardRegenerateRequest) -> StoryboardG
     schema = _to_openai_strict_json_schema(StoryboardGenerateResponse.model_json_schema())
     input_content = _build_openai_regenerate_input_content(request)
 
+    request_args = {
+        "model": settings.STORYBOARD_MODEL,
+        "input": [
+            {"role": "system", "content": STORYBOARD_SYSTEM_PROMPT},
+            {"role": "user", "content": input_content},
+        ],
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "storyboard_regeneration_response",
+                "strict": True,
+                "schema": schema,
+            }
+        },
+    }
     try:
-        response = client.responses.create(
-            model=settings.STORYBOARD_MODEL,
-            input=[
-                {"role": "system", "content": STORYBOARD_SYSTEM_PROMPT},
-                {"role": "user", "content": input_content},
-            ],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "storyboard_regeneration_response",
-                    "strict": True,
-                    "schema": schema,
-                }
-            },
-        )
+        response = _create_openai_storyboard_response(client, request_args)
     except OpenAIError as exc:
         raise ValueError(f"OpenAI storyboard regeneration failed: {exc}") from exc
 
@@ -370,6 +390,22 @@ def _regenerate_with_openai(request: StoryboardRegenerateRequest) -> StoryboardG
     )
     parsed.usage.promptTemplateVersion = STORYBOARD_PROMPT_TEMPLATE_VERSION
     return parsed
+
+
+def _create_openai_storyboard_response(client: object, request_args: dict) -> object:
+    try:
+        return _create_openai_storyboard_response_raw(client, request_args)
+    except circuitbreaker.CircuitBreakerError:
+        logger.warning(
+            "[CIRCUIT:openai-storyboard] open; skipping provider call remainingSec=%s",
+            _openai_storyboard_circuit_breaker.open_remaining,
+        )
+        raise
+
+
+@_openai_storyboard_circuit_breaker
+def _create_openai_storyboard_response_raw(client: object, request_args: dict) -> object:
+    return client.responses.create(**request_args)
 
 
 def _build_openai_input_content(
@@ -659,6 +695,29 @@ def _call_gemini_storyboard_api(
     if not settings.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
+    try:
+        return _call_gemini_storyboard_api_raw(
+            model=model,
+            system_prompt=system_prompt,
+            input_content=input_content,
+            response_schema=response_schema,
+        )
+    except circuitbreaker.CircuitBreakerError:
+        logger.warning(
+            "[CIRCUIT:gemini-storyboard] open; skipping provider call remainingSec=%s",
+            _gemini_storyboard_circuit_breaker.open_remaining,
+        )
+        raise
+
+
+@_gemini_storyboard_circuit_breaker
+def _call_gemini_storyboard_api_raw(
+    *,
+    model: str,
+    system_prompt: str,
+    input_content: list[dict[str, str]],
+    response_schema: dict,
+) -> dict:
     api_url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model}:generateContent?key={url_parse.quote(settings.GEMINI_API_KEY)}"
@@ -709,6 +768,33 @@ def _call_gemini_storyboard_api(
         usage["input_tokens"], usage["output_tokens"], usage["total_tokens"],
     )
     return response_json
+
+
+def _is_openai_provider_failure(exc: BaseException) -> bool:
+    class_name = exc.__class__.__name__
+    if class_name in {"APIConnectionError", "APITimeoutError", "RateLimitError", "InternalServerError"}:
+        return True
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        return False
+    return int(status_code) == 429 or int(status_code) >= 500
+
+
+def _is_gemini_storyboard_provider_failure(exc: BaseException) -> bool:
+    if isinstance(exc, RuntimeError) and "Gemini storyboard generation network error" in str(exc):
+        return True
+    if not isinstance(exc, ValueError):
+        return False
+    match = _GEMINI_STORYBOARD_HTTP_ERROR_RE.search(str(exc))
+    if not match:
+        return False
+    status_code = int(match.group(1))
+    return status_code == 429 or status_code >= 500
+
+
+def reset_story_circuit_breakers() -> None:
+    _openai_storyboard_circuit_breaker.reset()
+    _gemini_storyboard_circuit_breaker.reset()
 
 
 def _build_gemini_parts(input_content: list[dict[str, str]]) -> list[dict]:

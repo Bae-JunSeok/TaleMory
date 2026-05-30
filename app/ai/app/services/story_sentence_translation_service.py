@@ -2,6 +2,8 @@ import json
 import logging
 import re
 
+import circuitbreaker
+
 from app.core.config import settings
 from app.schemas.storyboard import (
     StorySentence,
@@ -12,6 +14,13 @@ from app.schemas.storyboard import (
 from app.services.storyboard_prompt import STORYBOARD_SUMMARY_PROMPT_TEMPLATE_VERSION
 
 logger = logging.getLogger(__name__)
+
+_openai_sentence_translation_circuit_breaker = circuitbreaker.CircuitBreaker(
+    name="openai-sentence-translation",
+    failure_threshold=settings.STORY_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+    recovery_timeout=settings.STORY_CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SEC,
+    expected_exception=lambda exc_type, exc: _is_openai_provider_failure(exc),
+)
 
 STORY_SENTENCE_TRANSLATION_PROMPT_TEMPLATE_VERSION = (
     f"{STORYBOARD_SUMMARY_PROMPT_TEMPLATE_VERSION}:sentence_translation_v1"
@@ -94,7 +103,7 @@ def _translate_with_openai(
         request_args["reasoning"] = reasoning
 
     try:
-        response = client.responses.create(**request_args)
+        response = _create_openai_sentence_translation_response(client, request_args)
     except OpenAIError as exc:
         logger.exception("[SENTENCE:TRANSLATE] OpenAI call failed")
         raise ValueError(f"OpenAI story sentence translation failed: {exc}") from exc
@@ -110,6 +119,36 @@ def _translate_with_openai(
         parsed.usage.costUsd,
     )
     return parsed
+
+
+def _create_openai_sentence_translation_response(client: object, request_args: dict) -> object:
+    try:
+        return _create_openai_sentence_translation_response_raw(client, request_args)
+    except circuitbreaker.CircuitBreakerError:
+        logger.warning(
+            "[CIRCUIT:openai-sentence-translation] open; skipping provider call remainingSec=%s",
+            _openai_sentence_translation_circuit_breaker.open_remaining,
+        )
+        raise
+
+
+@_openai_sentence_translation_circuit_breaker
+def _create_openai_sentence_translation_response_raw(client: object, request_args: dict) -> object:
+    return client.responses.create(**request_args)
+
+
+def _is_openai_provider_failure(exc: BaseException) -> bool:
+    class_name = exc.__class__.__name__
+    if class_name in {"APIConnectionError", "APITimeoutError", "RateLimitError", "InternalServerError"}:
+        return True
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        return False
+    return int(status_code) == 429 or int(status_code) >= 500
+
+
+def reset_story_circuit_breakers() -> None:
+    _openai_sentence_translation_circuit_breaker.reset()
 
 
 def _apply_usage(parsed: StorySentenceTranslationResponse, usage: object) -> None:
